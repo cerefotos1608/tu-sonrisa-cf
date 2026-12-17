@@ -506,7 +506,7 @@
       line-height: 1;
     }
 
-    /* PASO 2: ACORDEÓN DE SERVICIOS CON FOTO Y BOTÓN CONTINUAR DENTRO */
+    /* PASO 2: ACORDEÓN DE SERVICIOS */
     .service-accordion {
       display: flex;
       flex-direction: column;
@@ -1135,7 +1135,7 @@
       </div>
     </section>
 
-    <!-- PASO 2: SERVICIOS CON ACORDEÓN, MULTI-SELECCIÓN Y BOTÓN CONTINUAR DENTRO DE CADA TARJETA -->
+    <!-- PASO 2: SERVICIOS CON ACORDEÓN, MULTI-SELECCIÓN Y BOTÓN CONTINUAR -->
     <section class="step-stage" id="step2">
       <div class="step-topbar">
         <span class="step-pill">Paso 2 / 4 • Servicios</span>
@@ -1225,7 +1225,7 @@
       </div>
     </section>
 
-    <!-- PASO 4: SOLO CONFIRMAR CITA -->
+    <!-- PASO 4: CONFIRMAR CITA -->
     <section class="step-stage" id="step4">
       <div class="step-topbar">
         <span class="step-pill">Paso 4 / 4 • Confirmar</span>
@@ -1275,7 +1275,7 @@
       </form>
     </section>
 
-    <!-- PASO 5: SIGUIENTE PANTALLA CON BOTÓN VERDE PARA ENVIAR AL WHATSAPP -->
+    <!-- PASO 5: CONFIRMACIÓN FINAL + WHATSAPP -->
     <section class="step-stage" id="step5">
       <div class="success-box">
         <div class="check-circle">✓</div>
@@ -1336,6 +1336,7 @@
       <div class="admin-top">
         <strong style="font-size:0.92rem;">🦷 TU SONRISA CF — Dr. José González</strong>
         <div style="display:flex; gap:8px;">
+          <button type="button" class="btn-mini" onclick="syncFromCloud(true)">↻ Sync</button>
           <button type="button" class="btn-mini" onclick="logoutAdmin()">Salir</button>
           <button type="button" class="btn-mini" onclick="closeDoctorModal()">✕</button>
         </div>
@@ -1393,6 +1394,7 @@
   <div class="toast" id="toast"></div>
 
   <script>
+    const API_URL = "https://script.google.com/macros/s/AKfycbzto3Oz5wdL7X1bTe3MAp0Nl0ssGV0ugLIC8vF8Reha9kvBSNf_Rv_m_8vVYMog0K85/exec";
     const DOCTOR_PIN = "1608";
     const CLINIC_WHATSAPP = "584127080537";
     const KEYS = {
@@ -1463,7 +1465,6 @@
     let openHours = JSON.parse(localStorage.getItem(KEYS.HOURS)) || [...ALL_HOURS];
     let blocks = JSON.parse(localStorage.getItem(KEYS.BLOCKS)) || [];
 
-    // SOLO SE AGREGAN CUANDO EL CLIENTE TOCA "+ AGREGAR OPCIÓN" (O CONTINÚA DIRECTO EN ESA TARJETA)
     let selectedServiceIds = [];
     let openAccordionId = null;
     let selectedDateISO = null;
@@ -1479,6 +1480,48 @@
     let secretTapCount = 0;
     let secretTapTimer = null;
 
+    // FUNCIONES DE SINCRONIZACIÓN CON GOOGLE SHEETS
+    async function apiPost(payload) {
+      try {
+        await fetch(API_URL, {
+          method: "POST",
+          mode: "no-cors",
+          headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: JSON.stringify(payload)
+        });
+      } catch (err) {
+        console.warn("Error enviando a Google Sheets:", err);
+      }
+    }
+
+    async function syncFromCloud(showMsg = false) {
+      try {
+        const res = await fetch(`${API_URL}?action=getAll&t=${Date.now()}`);
+        const data = await res.json();
+        if (data && data.ok) {
+          if (Array.isArray(data.appts)) appointments = data.appts;
+          if (Array.isArray(data.openHours) && data.openHours.length) openHours = data.openHours;
+          if (Array.isArray(data.blocks)) blocks = data.blocks;
+          persistLocal();
+          renderCalendar();
+          if (adminLogged) {
+            renderAdminAppts();
+            renderScheduleControls();
+          }
+          if (showMsg) toast("Datos sincronizados desde Google Sheets");
+        }
+      } catch (err) {
+        console.warn("Error leyendo desde Google Sheets:", err);
+        if (showMsg) toast("No se pudo conectar con la nube");
+      }
+    }
+
+    function persistLocal() {
+      localStorage.setItem(KEYS.APPTS, JSON.stringify(appointments));
+      localStorage.setItem(KEYS.HOURS, JSON.stringify(openHours));
+      localStorage.setItem(KEYS.BLOCKS, JSON.stringify(blocks));
+    }
+
     function handleSecretTap() {
       secretTapCount++;
       clearTimeout(secretTapTimer);
@@ -1492,12 +1535,6 @@
       } else if (secretTapCount === 1) {
         goToStep(1);
       }
-    }
-
-    function persist() {
-      localStorage.setItem(KEYS.APPTS, JSON.stringify(appointments));
-      localStorage.setItem(KEYS.HOURS, JSON.stringify(openHours));
-      localStorage.setItem(KEYS.BLOCKS, JSON.stringify(blocks));
     }
 
     function toast(msg) {
@@ -1595,7 +1632,7 @@
       if (stepNum === 4) renderTicketSummary();
     }
 
-    // PASO 2: ACORDEÓN DE SERVICIOS (NO SE AGREGA AUTOMÁTICAMENTE AL ABRIR)
+    // PASO 2: ACORDEÓN DE SERVICIOS
     function renderServices() {
       const acc = document.getElementById("serviceAccordion");
       acc.innerHTML = SERVICES.map(srv => {
@@ -1696,7 +1733,6 @@
 
     function continueWithCardService(id, btnEl, ev) {
       if (ev) ev.stopPropagation();
-      // Si el cliente aún no había agregado opciones y le da Continuar dentro de esta tarjeta, usa esta tarjeta
       if (selectedServiceIds.length === 0) {
         selectedServiceIds = [id];
         renderServices();
@@ -1850,7 +1886,7 @@
       }
     }
 
-    // PASO 4: SOLO CONFIRMA CITA Y AVANZA AL PASO 5
+    // PASO 4: CONFIRMAR CITA Y GUARDAR EN GOOGLE SHEETS
     function renderTicketSummary() {
       const list = getSelectedServicesList();
       const chosenList = list.length ? list : [SERVICES[0]];
@@ -1893,9 +1929,12 @@
 
       lastWhatsappUrl = buildWhatsappUrl(apptData);
 
+      // Guardar local y en Google Sheets
+      appointments.push(apptData);
+      persistLocal();
+      apiPost({ action: "addAppt", appt: apptData });
+
       setTimeout(() => {
-        appointments.push(apptData);
-        persist();
         this.reset();
 
         document.getElementById("doneTitle").textContent = `¡Cita confirmada, ${name}!`;
@@ -1943,6 +1982,7 @@
       if (document.getElementById("pinInput").value.trim() === DOCTOR_PIN) {
         adminLogged = true;
         showAdminPanel();
+        syncFromCloud(false);
         toast("Bienvenido, Dr. José González");
       } else {
         toast("Clave incorrecta");
@@ -2023,7 +2063,8 @@
       const item = appointments.find(a => a.id === id);
       if (item) {
         item.status = status;
-        persist();
+        persistLocal();
+        apiPost({ action: "updateStatus", id, status });
         renderAdminAppts();
         toast(`Estado: ${status}`);
       }
@@ -2031,7 +2072,8 @@
 
     function removeAppt(id) {
       appointments = appointments.filter(a => a.id !== id);
-      persist();
+      persistLocal();
+      apiPost({ action: "deleteAppt", id });
       renderAdminAppts();
       toast("Cita eliminada");
     }
@@ -2063,7 +2105,8 @@
 
     function toggleBase(h) {
       openHours = openHours.includes(h) ? openHours.filter(x => x !== h) : [...openHours, h];
-      persist();
+      persistLocal();
+      apiPost({ action: "saveSchedule", openHours, blocks });
       renderScheduleControls();
     }
 
@@ -2078,7 +2121,8 @@
       }
       if (!blocks.some(b => b.date === date && b.hour === hour)) {
         blocks.push({ id: Date.now().toString(), date, hour });
-        persist();
+        persistLocal();
+        apiPost({ action: "saveSchedule", openHours, blocks });
         renderScheduleControls();
         toast("Bloqueo guardado");
       }
@@ -2086,13 +2130,16 @@
 
     function removeBlock(id) {
       blocks = blocks.filter(b => b.id !== id);
-      persist();
+      persistLocal();
+      apiPost({ action: "saveSchedule", openHours, blocks });
       renderScheduleControls();
       toast("Bloqueo eliminado");
     }
 
+    // Inicializar UI y sincronizar con Google Sheets
     renderServices();
     renderCalendar();
+    syncFromCloud(false);
   </script>
 </body>
 </html>
