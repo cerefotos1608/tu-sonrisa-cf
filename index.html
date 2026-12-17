@@ -380,6 +380,35 @@
       transform: translateY(-2px);
     }
 
+    .btn-client-wa {
+      padding: 8px 12px;
+      border-radius: 9px;
+      border: 1px solid rgba(34, 197, 94, 0.55);
+      background: rgba(22, 163, 74, 0.22);
+      color: #86efac;
+      font-size: 0.75rem;
+      font-weight: 800;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: all 0.18s ease;
+    }
+
+    .btn-client-wa:hover {
+      background: rgba(22, 163, 74, 0.35);
+    }
+
+    .btn-client-wa.cancel-mode {
+      border-color: rgba(239, 68, 68, 0.55);
+      background: rgba(239, 68, 68, 0.2);
+      color: #fca5a5;
+    }
+
+    .btn-client-wa.cancel-mode:hover {
+      background: rgba(239, 68, 68, 0.32);
+    }
+
     /* BANNER DE CONTEXTO EN PASOS */
     .context-banner {
       background: rgba(255, 255, 255, 0.06);
@@ -990,6 +1019,13 @@
       gap: 10px;
     }
 
+    .appt-actions {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+
     .badge-st {
       padding: 3px 9px;
       border-radius: 999px;
@@ -1480,6 +1516,40 @@
     let secretTapCount = 0;
     let secretTapTimer = null;
 
+    function normalizeDateISO(raw) {
+      if (!raw) return "";
+      const str = String(raw).trim();
+      if (/^\d{4}-\d{2}-\d{2}$/.test(str)) return str;
+      const parsed = new Date(str);
+      if (!isNaN(parsed.getTime())) {
+        return toLocalISO(parsed);
+      }
+      return str;
+    }
+
+    function normalizePhoneForWa(rawPhone) {
+      const digits = String(rawPhone || "").replace(/\D/g, "");
+      if (!digits) return "";
+      if (digits.startsWith("58") && digits.length >= 11) return digits;
+      if (digits.startsWith("0") && digits.length === 11) return "58" + digits.slice(1);
+      if (digits.length === 10) return "58" + digits;
+      return digits;
+    }
+
+    function normalizeAppt(item) {
+      return {
+        ...item,
+        id: String(item.id || ""),
+        name: String(item.name || ""),
+        phone: String(item.phone || ""),
+        service: String(item.service || ""),
+        date: normalizeDateISO(item.date),
+        time: String(item.time || ""),
+        note: String(item.note || ""),
+        status: String(item.status || "pendiente").toLowerCase()
+      };
+    }
+
     // FUNCIONES DE SINCRONIZACIÓN CON GOOGLE SHEETS
     async function apiPost(payload) {
       try {
@@ -1499,9 +1569,11 @@
         const res = await fetch(`${API_URL}?action=getAll&t=${Date.now()}`);
         const data = await res.json();
         if (data && data.ok) {
-          if (Array.isArray(data.appts)) appointments = data.appts;
+          if (Array.isArray(data.appts)) appointments = data.appts.map(normalizeAppt);
           if (Array.isArray(data.openHours) && data.openHours.length) openHours = data.openHours;
-          if (Array.isArray(data.blocks)) blocks = data.blocks;
+          if (Array.isArray(data.blocks)) {
+            blocks = data.blocks.map(b => ({ ...b, date: normalizeDateISO(b.date) }));
+          }
           persistLocal();
           renderCalendar();
           if (adminLogged) {
@@ -1569,7 +1641,7 @@
         `👤 *Paciente:* ${appt.name}`,
         `📱 *Teléfono/WhatsApp:* ${appt.phone}`,
         `🪥 *Servicio(s):* ${appt.service}`,
-        `📅 *Fecha:* ${appt.date}`,
+        `📅 *Fecha:* ${normalizeDateISO(appt.date)}`,
         `⏰ *Hora:* ${appt.time}`
       ];
       if (appt.note) {
@@ -1582,6 +1654,46 @@
       if (lastWhatsappUrl) {
         window.open(lastWhatsappUrl, "_blank", "noopener,noreferrer");
       }
+    }
+
+    function sendClientStatusWhatsapp(apptId) {
+      const rawAppt = appointments.find(a => String(a.id) === String(apptId));
+      if (!rawAppt) return;
+      const appt = normalizeAppt(rawAppt);
+      const waPhone = normalizePhoneForWa(appt.phone);
+
+      if (!waPhone) {
+        toast("El paciente no tiene un número de teléfono válido");
+        return;
+      }
+
+      const isCanceled = appt.status === "cancelada";
+      const lines = isCanceled
+        ? [
+            "🦷 *TU SONRISA CF — AVISO DE CITA*",
+            `Hola *${appt.name}*, te saluda el equipo del *Dr. José González*.`,
+            "────────────────────",
+            "Te informamos que tu cita ha sido *CANCELADA*:",
+            `📅 *Fecha:* ${appt.date}`,
+            `⏰ *Hora:* ${appt.time}`,
+            `🪥 *Servicio(s):* ${appt.service}`,
+            "────────────────────",
+            "Si deseas reagendar para otro día u horario, escríbenos por este medio y con gusto te atendemos."
+          ]
+        : [
+            "🦷 *TU SONRISA CF — CITA CONFIRMADA*",
+            `Hola *${appt.name}*, ¡tu cita ha sido *ACEPTADA / CONFIRMADA* por el *Dr. José González*!`,
+            "────────────────────",
+            `📅 *Fecha:* ${appt.date}`,
+            `⏰ *Hora:* ${appt.time}`,
+            `🪥 *Servicio(s):* ${appt.service}`,
+            "📍 *Ubicación:* C.C. Puente Real, Local 1, Barcelona",
+            "────────────────────",
+            "Te esperamos puntualmente. ¡Gracias por confiar en nosotros!"
+          ];
+
+      const url = `https://wa.me/${waPhone}?text=${encodeURIComponent(lines.join("\n"))}`;
+      window.open(url, "_blank", "noopener,noreferrer");
     }
 
     // MORPH TO LOADER + CORTINA DE 1.5 SEGUNDOS
@@ -1761,7 +1873,7 @@
     }
 
     function isDayFullBlocked(iso) {
-      return blocks.some(b => b.date === iso && b.hour === "ALL");
+      return blocks.some(b => normalizeDateISO(b.date) === iso && b.hour === "ALL");
     }
 
     function changeCalendarMonth(delta) {
@@ -1832,8 +1944,8 @@
       if (!selectedDateISO) return;
       document.getElementById("hoursModalDateTitle").textContent = `Fecha: ${selectedDateISO}`;
 
-      const blockedHours = blocks.filter(b => b.date === selectedDateISO && b.hour !== "ALL").map(b => b.hour);
-      const takenHours = appointments.filter(a => a.date === selectedDateISO && a.status !== "cancelada").map(a => a.time);
+      const blockedHours = blocks.filter(b => normalizeDateISO(b.date) === selectedDateISO && b.hour !== "ALL").map(b => b.hour);
+      const takenHours = appointments.filter(a => normalizeDateISO(a.date) === selectedDateISO && String(a.status).toLowerCase() !== "cancelada").map(a => a.time);
 
       const availableBase = ALL_HOURS.filter(h => openHours.includes(h));
       const morning = availableBase.filter(h => h.includes("AM") || h.startsWith("12:"));
@@ -1916,7 +2028,7 @@
 
       submitBtn.classList.add("morphing");
 
-      const apptData = {
+      const apptData = normalizeAppt({
         id: Date.now().toString(),
         name,
         phone,
@@ -1925,7 +2037,7 @@
         time: selectedHour,
         note,
         status: "pendiente"
-      };
+      });
 
       lastWhatsappUrl = buildWhatsappUrl(apptData);
 
@@ -2020,7 +2132,7 @@
       const stFilter = document.getElementById("adminStatusFilter").value;
       const todayISO = toLocalISO(new Date());
 
-      let list = [...appointments].sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
+      let list = appointments.map(normalizeAppt).sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
       if (apptRangeFilter === "today") list = list.filter(a => a.date === todayISO);
       if (apptRangeFilter === "week") {
         const weekAhead = new Date();
@@ -2035,32 +2147,39 @@
         return;
       }
 
-      container.innerHTML = list.map(a => `
-        <div class="appt-card">
-          <div>
-            <strong style="font-size:0.95rem;">${a.name}</strong>
-            <span class="badge-st st-${a.status}">${a.status}</span>
-            <div style="font-size:0.78rem; color:var(--muted); margin-top:4px;">
-              📅 ${a.date} • ⏰ ${a.time} • 🦷 ${a.service} • 📱 ${a.phone}
+      container.innerHTML = list.map(a => {
+        const isCanceled = a.status === "cancelada";
+        const waBtnLabel = isCanceled ? "📲 Avisar cancelación" : "📲 Confirmar por WhatsApp";
+        return `
+          <div class="appt-card">
+            <div>
+              <strong style="font-size:0.95rem;">${a.name}</strong>
+              <span class="badge-st st-${a.status}">${a.status}</span>
+              <div style="font-size:0.78rem; color:var(--muted); margin-top:4px;">
+                📅 ${a.date} • ⏰ ${a.time} • 🦷 ${a.service} • 📱 ${a.phone}
+              </div>
+              ${a.note ? `<div style="font-size:0.76rem; color:#d6e4ff; margin-top:4px;">💬 ${a.note}</div>` : ""}
             </div>
-            ${a.note ? `<div style="font-size:0.76rem; color:#d6e4ff; margin-top:4px;">💬 ${a.note}</div>` : ""}
+            <div class="appt-actions">
+              <button type="button" class="btn-client-wa ${isCanceled ? "cancel-mode" : ""}" onclick="sendClientStatusWhatsapp('${a.id}')">
+                ${waBtnLabel}
+              </button>
+              <select onchange="changeStatus('${a.id}', this.value)"
+                style="padding:8px 10px; border-radius:8px; background:var(--navy-deep); color:#fff; border:1px solid var(--border); font-weight:700; font-size:0.78rem;">
+                <option value="pendiente" ${a.status === "pendiente" ? "selected" : ""}>Pendiente</option>
+                <option value="confirmada" ${a.status === "confirmada" ? "selected" : ""}>Confirmada</option>
+                <option value="completada" ${a.status === "completada" ? "selected" : ""}>Completada</option>
+                <option value="cancelada" ${a.status === "cancelada" ? "selected" : ""}>Cancelada</option>
+              </select>
+              <button type="button" class="btn-mini" style="color:#fca5a5; border-color:rgba(239,68,68,0.4);" onclick="removeAppt('${a.id}')">Eliminar</button>
+            </div>
           </div>
-          <div style="display:flex; gap:8px; align-items:center;">
-            <select onchange="changeStatus('${a.id}', this.value)"
-              style="padding:8px 10px; border-radius:8px; background:var(--navy-deep); color:#fff; border:1px solid var(--border); font-weight:700; font-size:0.78rem;">
-              <option value="pendiente" ${a.status === "pendiente" ? "selected" : ""}>Pendiente</option>
-              <option value="confirmada" ${a.status === "confirmada" ? "selected" : ""}>Confirmada</option>
-              <option value="completada" ${a.status === "completada" ? "selected" : ""}>Completada</option>
-              <option value="cancelada" ${a.status === "cancelada" ? "selected" : ""}>Cancelada</option>
-            </select>
-            <button type="button" class="btn-mini" style="color:#fca5a5; border-color:rgba(239,68,68,0.4);" onclick="removeAppt('${a.id}')">Eliminar</button>
-          </div>
-        </div>
-      `).join("");
+        `;
+      }).join("");
     }
 
     function changeStatus(id, status) {
-      const item = appointments.find(a => a.id === id);
+      const item = appointments.find(a => String(a.id) === String(id));
       if (item) {
         item.status = status;
         persistLocal();
@@ -2071,7 +2190,7 @@
     }
 
     function removeAppt(id) {
-      appointments = appointments.filter(a => a.id !== id);
+      appointments = appointments.filter(a => String(a.id) !== String(id));
       persistLocal();
       apiPost({ action: "deleteAppt", id });
       renderAdminAppts();
@@ -2096,7 +2215,7 @@
       rulesList.innerHTML = blocks.length
         ? blocks.map(b => `
             <div style="display:flex; justify-content:space-between; align-items:center; background:rgba(239,68,68,0.14); border:1px solid rgba(239,68,68,0.35); padding:8px 12px; border-radius:10px; font-size:0.78rem; font-weight:700;">
-              <span>${b.date} — ${b.hour === "ALL" ? "TODO EL DÍA" : b.hour}</span>
+              <span>${normalizeDateISO(b.date)} — ${b.hour === "ALL" ? "TODO EL DÍA" : b.hour}</span>
               <button type="button" class="btn-mini" onclick="removeBlock('${b.id}')">Quitar</button>
             </div>
           `).join("")
@@ -2119,7 +2238,7 @@
         toast("Domingos ya son no laborables");
         return;
       }
-      if (!blocks.some(b => b.date === date && b.hour === hour)) {
+      if (!blocks.some(b => normalizeDateISO(b.date) === date && b.hour === hour)) {
         blocks.push({ id: Date.now().toString(), date, hour });
         persistLocal();
         apiPost({ action: "saveSchedule", openHours, blocks });
@@ -2129,7 +2248,7 @@
     }
 
     function removeBlock(id) {
-      blocks = blocks.filter(b => b.id !== id);
+      blocks = blocks.filter(b => String(b.id) !== String(id));
       persistLocal();
       apiPost({ action: "saveSchedule", openHours, blocks });
       renderScheduleControls();
@@ -2137,6 +2256,7 @@
     }
 
     // Inicializar UI y sincronizar con Google Sheets
+    appointments = appointments.map(normalizeAppt);
     renderServices();
     renderCalendar();
     syncFromCloud(false);
